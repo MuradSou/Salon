@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --color-gold-300: #f3d9a4;
+  --color-gold-400: #e8c37a;
+  --color-gold-500: #d4a64f;
+  --color-ink-900: #0d0d0f;
+  --color-ink-800: #16161a;
+  --color-ink-700: #212127;
+}
+
+html,
+body {
+  background: var(--color-ink-900);
+  color: #f5f5f4;
+}
+
+.glass {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.input {
+  width: 100%;
+  border-radius: 0.875rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0.85rem 1rem;
+  font-size: 1rem;
+  color: #fff;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+.input:focus {
+  border-color: var(--color-gold-400);
+  box-shadow: 0 0 0 3px rgba(232, 195, 122, 0.2);
+}
+
+.btn-gold {
+  border-radius: 0.875rem;
+  background: linear-gradient(135deg, var(--color-gold-300), var(--color-gold-500));
+  color: #1a1305;
+  font-weight: 700;
+  padding: 0.9rem 1.25rem;
+  transition: transform 0.1s, opacity 0.15s;
+}
+.btn-gold:active {
+  transform: scale(0.98);
+}
+.btn-gold:disabled {
+  opacity: 0.6;
+}
