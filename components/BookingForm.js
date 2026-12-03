@@ -61,6 +61,7 @@ export default function BookingForm({ lang, swishEnabled }) {
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [reload, setReload] = useState(0);
+  const [notice, setNotice] = useState("");
 
   const service = findService(serviceId);
   // Swish needs at least 60 min (10-min hold + the barber's approval)
@@ -72,6 +73,7 @@ export default function BookingForm({ lang, swishEnabled }) {
   async function onSubmit(e) {
     e.preventDefault();
     setError("");
+    setNotice("");
     if (!pick.time) return setError(tx.errPickTime);
     if (!name.trim()) return setError(tx.errName);
     if (!terms) return setError(tx.errTerms);
@@ -127,7 +129,21 @@ export default function BookingForm({ lang, swishEnabled }) {
         </p>
 
         {result.swish && (
-          <SwishBox lang={lang} token={result.token} swish={result.swish} holdUntil={result.holdUntil} />
+          <SwishBox
+            lang={lang}
+            token={result.token}
+            swish={result.swish}
+            holdUntil={result.holdUntil}
+            onCancelled={() => {
+              // "Avbryt bokning": back to the booking form, time free again
+              setStatus("idle");
+              setResult(null);
+              setPick({ date: pick.date, time: "" });
+              setReload((n) => n + 1);
+              setNotice(tx.swishCancelled);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
         )}
 
         <p className="text-sm text-white/70">{result.swish ? tx.bookedSwishSms : tx.bookedSms}</p>
@@ -163,6 +179,7 @@ export default function BookingForm({ lang, swishEnabled }) {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
+      {notice && <p className="rounded-xl bg-white/5 px-3 py-2 text-center text-sm text-white/70">{notice}</p>}
       <Step n={1} title={tx.stepService}>
         <div className="flex flex-col gap-2">
           {SERVICES.map((s) => (

@@ -8,7 +8,7 @@ import { isValidIsoDate, stockholmNow, addDays, minutesUntil, DAYS_AHEAD, REMIND
 const hhmm = (x) => String(x).slice(0, 5);
 
 // Customer's own booking (link /b/<code> from the SMS).
-// POST { token, action: "paid" | "cancel" | "reschedule", date?, time? }
+// POST { token, action: "paid" | "release" | "cancel" | "reschedule", date?, time? }
 // token = the short code (k3m9xq) or the old long id – both work.
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
@@ -41,6 +41,24 @@ export async function POST(request) {
     await sendSms(a.customer_phone, smsConfirmation(lang, { ...info, url: manageUrl(a.short_code) }));
     await notifyAdmin(smsAdminNewBooking({ ...info, phone: a.customer_phone, paymentStatus: "awaiting_admin_swish" }));
     return NextResponse.json({ ok: true, payment_status: "awaiting_admin_swish" });
+  }
+
+  // "Avbryt bokning" on the Swish screen: drop the 10-min hold right away.
+  // The booking was never confirmed, so NO SMS to anyone.
+  if (body.action === "release") {
+    const { data: rows, error: e } = await db()
+      .from("appointments")
+      .update({ status: "cancelled", cancelled_at: new Date().toISOString(), cancelled_by: "customer", payment_status: "expired", hold_until: null })
+      .eq("id", a.id)
+      .eq("status", "confirmed")
+      .eq("payment_status", "pending_payment")
+      .select("id");
+    if (e) {
+      console.error("release hold failed", e);
+      return NextResponse.json({ error: "server" }, { status: 500 });
+    }
+    if (!rows.length) return NextResponse.json({ error: "not_active" }, { status: 409 });
+    return NextResponse.json({ ok: true, status: "cancelled" });
   }
 
   if (body.action === "cancel") {

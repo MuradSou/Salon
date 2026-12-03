@@ -122,7 +122,11 @@ export default function ManageBooking({ lang, token, booking, swishNumber, salon
           token={token}
           initialStatus={b.payment_status}
           holdUntil={b.hold_until}
-          onStatus={(s) => setB((x) => ({ ...x, payment_status: s }))}
+          onStatus={(s) => s !== "cancelled" && setB((x) => ({ ...x, payment_status: s }))}
+          onCancelled={() => {
+            setB((x) => ({ ...x, status: "cancelled", payment_status: "expired" }));
+            setMsg(tx.swishCancelled);
+          }}
           swish={{ number: swishNumber, amount: b.service_price, ref: b.booking_code }}
         />
       )}

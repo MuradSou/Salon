@@ -34,7 +34,7 @@ function secondsLeft(until) {
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 // Swish payment: "Öppna Swish-appen" + copy rows + 10-min countdown + "Jag har betalat".
-export default function SwishBox({ lang, token, swish, holdUntil, initialStatus = "pending_payment", onStatus }) {
+export default function SwishBox({ lang, token, swish, holdUntil, initialStatus = "pending_payment", onStatus, onCancelled }) {
   const tx = t(lang);
   const [status, setStatus] = useState(initialStatus);
   const [busy, setBusy] = useState(false);
@@ -52,6 +52,20 @@ export default function SwishBox({ lang, token, swish, holdUntil, initialStatus 
   function change(s) {
     setStatus(s);
     onStatus?.(s);
+  }
+
+  async function release() {
+    setBusy(true);
+    const res = await fetch("/api/manage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, action: "release" }),
+    }).catch(() => null);
+    setBusy(false);
+    if (res?.ok) {
+      change("cancelled");
+      onCancelled?.();
+    }
   }
 
   async function paid() {
@@ -107,7 +121,15 @@ export default function SwishBox({ lang, token, swish, holdUntil, initialStatus 
           >
             {busy ? "…" : `✓ ${tx.swishPaidBtn}`}
           </button>
-          <p className="mt-2 text-center text-xs text-white/40">{tx.swishRule}</p>
+          <button
+            type="button"
+            onClick={release}
+            disabled={busy}
+            className="mt-2 w-full rounded-xl px-4 py-2 text-sm text-white/50 underline-offset-4 hover:text-white/80 hover:underline"
+          >
+            {tx.swishCancel}
+          </button>
+          <p className="mt-1 text-center text-xs text-white/40">{tx.swishRule}</p>
         </>
       ) : (
         <p className="mt-3 rounded-xl bg-emerald-500/15 px-3 py-2 text-center text-sm text-emerald-300">
