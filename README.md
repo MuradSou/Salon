@@ -4,9 +4,12 @@ Next.js (App Router) + Tailwind CSS + Supabase + 46elks.
 
 | Page | What it does |
 |---|---|
-| `/` | Customer sign-up (first name, phone, SMS consent). Saves with 1/5 stamps and sends a welcome SMS with code VIP20 + card link. |
+| `/` | 40-min schedule 11:00–18:00 (white = free, green = Upptagen, 🔒 closed days), Swish or pay-at-salon, Bokadirekt button (SMS to owner). Two tabs: **Boka tid** (online booking, free times only, SMS confirmation) and **Mitt stämpelkort** (`/?tab=kort`, sign-up in the salon + "text me my card link"). Optional Bokadirekt button. |
+| `/b/<token>` | Customer's own booking: pay with Swish, cancel or change time up to 24 h before. |
+| `/founder` | Founder report (FOUNDER_PASSWORD): completed website bookings per day/month + 10 % share. |
 | `/card/<id>` | The customer's digital stamp card (5 stamps). |
-| `/admin` | Password-protected barber dashboard: stats, search by phone, +1 visit, redeem free cut, SMS campaign. |
+| `/admin` | Barber dashboard: day schedule with names (Klar & +1 stämpel, Ej dykt upp → 50 % Swish fee SMS, Avboka, Swish mottagen), drop-in/block a time, 🔒 close a day, instant search by name/number, +1 visit, redeem, manual SMS, SMS campaign. |
+| `/api/cron/reminders` | Hourly job: SMS reminder for bookings starting within 2 hours (protected by `CRON_SECRET`). |
 
-Setup: run `supabase/schema.sql` in Supabase, then deploy on Vercel with the variables from `.env.example`.
-Full step-by-step guide in Arabic: `GUIDE-AR.md`.
+Setup: run `supabase/schema.sql`, `supabase/upgrade-booking.sql` and `supabase/upgrade-v3.sql` in Supabase. Services, prices and opening hours: `lib/booking.js`. Then deploy on Vercel with the variables from `.env.example`.
+Guides in Arabic: `GUIDE-AR.md` (first setup), `GUIDE-V3-AR.md` (version 3).

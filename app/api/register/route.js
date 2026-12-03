@@ -3,6 +3,7 @@ import { db } from "@/lib/supabase";
 import { sendSms, cardUrl } from "@/lib/sms";
 import { normalizePhone } from "@/lib/phone";
 import { t, pickLang } from "@/lib/i18n";
+import { sendCardLink } from "@/lib/cardLink";
 
 export async function POST(request) {
   let body;
@@ -36,7 +37,14 @@ export async function POST(request) {
 
   if (error) {
     if (error.code === "23505") {
-      // phone already exists (unique constraint)
+      // Phone already has a card (maybe created by an online booking).
+      // They just ticked the SMS box, so save that consent, then text them their card link.
+      await db()
+        .from("customers")
+        .update({ sms_consent: true, consent_at: new Date().toISOString(), unsubscribed_at: null })
+        .eq("phone", phone)
+        .eq("sms_consent", false);
+      await sendCardLink(phone).catch(() => false);
       return NextResponse.json({ error: "exists" }, { status: 409 });
     }
     console.error("register insert failed", error);
