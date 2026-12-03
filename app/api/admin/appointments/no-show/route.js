@@ -3,9 +3,9 @@ import { requireAdmin } from "@/lib/adminGuard";
 import { db } from "@/lib/supabase";
 import { sendSms, salonName, swishNumber } from "@/lib/sms";
 import { t } from "@/lib/i18n";
-import { dmy } from "@/lib/booking";
+import { dmy, NO_SHOW_FEE_KR } from "@/lib/booking";
 
-// "Ej dykt upp": booking -> no_show, 50 % fee, SMS with Swish details to the customer.
+// "Ej dykt upp": booking -> no_show, fixed 300 kr fee (NO_SHOW_FEE_KR in lib/booking.js), SMS with Swish details to the customer.
 export async function POST(request) {
   const denied = await requireAdmin();
   if (denied) return denied;
@@ -13,7 +13,7 @@ export async function POST(request) {
   const { id } = await request.json().catch(() => ({}));
   if (!id) return NextResponse.json({ error: "missing_id" }, { status: 400 });
 
-  const { data: a, error } = await db().rpc("mark_no_show", { p_appointment_id: id });
+  const { data: a, error } = await db().rpc("mark_no_show", { p_appointment_id: id, p_fee: NO_SHOW_FEE_KR });
   if (error) {
     console.error("mark_no_show failed", error);
     return NextResponse.json({ error: "server" }, { status: 500 });

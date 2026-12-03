@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { addDays, prettyDate, minutesUntil } from "@/lib/booking";
+import { addDays, prettyDate, minutesUntil, NO_SHOW_FEE_KR } from "@/lib/booking";
 
 const STOP = "Avregistrera: STOP";
 
@@ -116,9 +116,9 @@ export default function AdminDashboard({ stats, today, salon }) {
   }
 
   async function noShow(a) {
-    const fee = a.payment_status === "paid" ? 0 : Math.round(a.service_price / 2);
+    const fee = a.payment_status === "paid" ? 0 : NO_SHOW_FEE_KR;
     const text = fee
-      ? `Markera ${a.customer_name} som "Ej dykt upp"?\nKunden får ett SMS med en avgift på ${fee} kr (50 %) att Swisha.`
+      ? `Markera ${a.customer_name} som "Ej dykt upp"?\nKunden får ett SMS med en fast avgift på ${fee} kr att Swisha.`
       : `Markera ${a.customer_name} som "Ej dykt upp"? (Redan betald – ingen extra avgift.)`;
     if (!confirm(text)) return;
     setApptBusy(a.id);
@@ -324,7 +324,7 @@ export default function AdminDashboard({ stats, today, salon }) {
   const dayTotal = active.filter((a) => a.status !== "no_show").reduce((s, a) => s + (a.service_price || 0), 0);
   const weeklyClosed = dayData && !dayData.error && dayData.closed && !dayData.locked;
 
-  // One row per 40-min slot (+ any booking at an odd time, e.g. from the old system)
+  // One row per 30-min slot (+ any booking at an odd time, e.g. from the old system)
   const rows = [];
   if (dayData && !dayData.error) {
     const times = new Set([...(dayData.slots || []).map((s) => s.time), ...active.map((a) => hhmm(a.appointment_time))]);

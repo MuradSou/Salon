@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { prettyDate, stockholmNow, addDays } from "@/lib/booking";
 
-// Day picker (🔒 on closed days) + 40-minute time grid.
+// Day picker (🔒 on closed days) + 30-minute time grid.
 // White = free · Green = "Upptagen" · Grey = not bookable / passed.
 // value = { date, time }, onChange({ date, time })
 export default function SlotPicker({ lang, value, onChange, reloadKey = 0 }) {
