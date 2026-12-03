@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
 import { sendSms } from "@/lib/sms";
-import { t } from "@/lib/i18n";
-import { dmy } from "@/lib/booking";
+import { smsCancelled } from "@/lib/smsText";
 
 // Cancel a booking (frees the time). Sends a short "your time is cancelled" SMS.
 export async function POST(request) {
@@ -27,15 +26,16 @@ export async function POST(request) {
   if (!a) return NextResponse.json({ error: "not_confirmed" }, { status: 409 });
 
   let smsSent = false;
-  if (notify) {
-    const lang = a.customers?.lang;
-    const tx = t(lang);
-    const salon = process.env.NEXT_PUBLIC_SALON_NAME || "Salong";
-    const day = dmy(a.appointment_date);
-    const text = tx.smsCancelled(a.customer_name.split(" ")[0], salon, day, String(a.appointment_time).slice(0, 5));
-    smsSent = (await sendSms(a.customer_phone, `${text}\n${tx.stopFooter}`)).ok;
+  // No SMS if the customer was still in the 10-min Swish hold (never got a confirmation)
+  if (notify && a.payment_status !== "pending_payment") {
+    const text = smsCancelled(a.customers?.lang, {
+      name: a.customer_name,
+      date: a.appointment_date,
+      time: String(a.appointment_time).slice(0, 5),
+    });
+    smsSent = (await sendSms(a.customer_phone, text)).ok;
   }
   // paid with Swish -> remind the barber to refund
-  const refund = ["swish_pending", "paid"].includes(a.payment_status) ? a.service_price : 0;
+  const refund = ["awaiting_admin_swish", "paid"].includes(a.payment_status) ? a.service_price : 0;
   return NextResponse.json({ ok: true, smsSent, refund });
 }

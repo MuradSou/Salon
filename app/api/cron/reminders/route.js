@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { db } from "@/lib/supabase";
 import { sendSms } from "@/lib/sms";
-import { t } from "@/lib/i18n";
+import { smsReminder } from "@/lib/smsText";
+import { swishHousekeeping } from "@/lib/schedule";
 import { stockholmNow, toHHMM, REMINDER_WINDOW_MINUTES } from "@/lib/booking";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,9 @@ function allowed(request) {
 // Runs every hour: sends an SMS reminder for today's bookings starting within the next 2 hours.
 export async function GET(request) {
   if (!allowed(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+
+  // Free expired Swish holds + cancel unpaid Swish bookings (texts those customers)
+  const autoCancelled = await swishHousekeeping();
 
   const now = stockholmNow();
   const from = toHHMM(now.minutes);
@@ -54,7 +58,6 @@ export async function GET(request) {
     for (const c of data || []) customers.set(c.id, c);
   }
 
-  const salon = process.env.NEXT_PUBLIC_SALON_NAME || "Salong";
   let sent = 0;
   let skipped = 0;
   let failed = 0;
@@ -66,9 +69,7 @@ export async function GET(request) {
       skipped++;
       continue;
     }
-    const tx = t(c?.lang);
-    const name = a.customer_name.split(" ")[0];
-    const text = `${tx.smsReminder(name, salon, String(a.appointment_time).slice(0, 5))} ${tx.stopFooter}`;
+    const text = smsReminder(c?.lang, { name: a.customer_name, time: a.appointment_time });
     const res = await sendSms(a.customer_phone, text);
     if (res.ok) {
       sent++;
@@ -79,5 +80,5 @@ export async function GET(request) {
     }
   }
 
-  return NextResponse.json({ date: now.date, window: `${from}-${to}`, found: due.length, sent, skipped, failed });
+  return NextResponse.json({ date: now.date, window: `${from}-${to}`, found: due.length, sent, skipped, failed, autoCancelled });
 }

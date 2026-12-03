@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
-import { SERVICES, prettyDate, findService } from "@/lib/booking";
+import { SERVICES, prettyDate, findService, minutesUntil, SWISH_MIN_NOTICE_MINUTES } from "@/lib/booking";
 import SlotPicker from "./SlotPicker";
 import SwishBox from "./SwishBox";
 
@@ -63,6 +63,11 @@ export default function BookingForm({ lang, swishEnabled }) {
   const [reload, setReload] = useState(0);
 
   const service = findService(serviceId);
+  // Swish needs at least 60 min (10-min hold + the barber's approval)
+  const swishTooSoon = !!pick.time && minutesUntil(pick.date, pick.time) < SWISH_MIN_NOTICE_MINUTES;
+  useEffect(() => {
+    if (swishTooSoon && payment === "swish") setPayment("salon");
+  }, [swishTooSoon, payment]);
 
   async function onSubmit(e) {
     e.preventDefault();
@@ -87,6 +92,7 @@ export default function BookingForm({ lang, swishEnabled }) {
           taken: tx.errTaken,
           closed: tx.errClosed,
           too_many: tx.errTooMany,
+          swish_too_soon: tx.swishTooSoon,
         };
         setError(map[data.error] || tx.errGeneric);
         if (data.error === "taken" || data.error === "closed") {
@@ -109,7 +115,7 @@ export default function BookingForm({ lang, swishEnabled }) {
     return (
       <div className="flex flex-col items-center gap-3 py-2 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-full bg-gold-400 text-2xl text-black">✓</div>
-        <h2 className="text-xl font-bold">{tx.bookedTitle}</h2>
+        <h2 className="text-xl font-bold">{result.swish ? tx.heldTitle : tx.bookedTitle}</h2>
         <p className="w-full rounded-2xl bg-white/5 px-4 py-3 text-base">
           <span className="font-semibold text-gold-300">{result.service.name}</span>
           <br />
@@ -120,9 +126,11 @@ export default function BookingForm({ lang, swishEnabled }) {
           </span>
         </p>
 
-        {result.swish && <SwishBox lang={lang} token={result.token} swish={result.swish} />}
+        {result.swish && (
+          <SwishBox lang={lang} token={result.token} swish={result.swish} holdUntil={result.holdUntil} />
+        )}
 
-        <p className="text-sm text-white/70">{tx.bookedSms}</p>
+        <p className="text-sm text-white/70">{result.swish ? tx.bookedSwishSms : tx.bookedSms}</p>
 
         <div className="w-full rounded-2xl border border-gold-400/30 p-4">
           <p className="font-semibold text-gold-300">{tx.bookedPoints(result.points)}</p>
@@ -205,7 +213,7 @@ export default function BookingForm({ lang, swishEnabled }) {
 
       <Step n={4} title={tx.stepPayment}>
         <div className="flex flex-col gap-2">
-          {swishEnabled && (
+          {swishEnabled && !swishTooSoon && (
             <Choice
               active={payment === "swish"}
               onClick={() => setPayment("swish")}
@@ -214,6 +222,7 @@ export default function BookingForm({ lang, swishEnabled }) {
               sub={`${tx.payNowSub} · ${service.price} kr`}
             />
           )}
+          {swishEnabled && swishTooSoon && <p className="px-1 text-xs text-white/50">{tx.swishTooSoon}</p>}
           <Choice
             active={payment === "salon"}
             onClick={() => setPayment("salon")}

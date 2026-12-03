@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { addDays, prettyDate, minutesUntil, NO_SHOW_FEE_KR } from "@/lib/booking";
+import { addDays, prettyDate, minutesUntil, NO_SHOW_FEE_KR, UNPAID_CANCEL_MINUTES } from "@/lib/booking";
+import { gsmLength, isGsm, SMS_MAX } from "@/lib/gsm";
 
-const STOP = "Avregistrera: STOP";
+const STOP = "Avreg: STOP";
+const MAX_TEXT = SMS_MAX - gsmLength(`\n${STOP}`); // the barber's own text (STOP line is added)
 
 function Stat({ label, value, accent }) {
   return (
@@ -30,8 +32,9 @@ const hhmm = (t) => String(t || "").slice(0, 5);
 
 const PAY = {
   pay_at_salon: { label: "Betalar på salongen", cls: "bg-white/10 text-white/70" },
-  swish_awaiting: { label: "Swish – ej betald ännu", cls: "bg-amber-500/20 text-amber-300" },
-  swish_pending: { label: "Swish – kontrollera appen", cls: "bg-sky-500/20 text-sky-300" },
+  pending_payment: { label: "Swish – reserverad 10 min", cls: "bg-amber-500/20 text-amber-300" },
+  awaiting_admin_swish: { label: "Swish – kontrollera appen & godkänn", cls: "bg-sky-500/20 text-sky-300" },
+  expired: { label: "Swish – tiden släpptes", cls: "bg-white/10 text-white/50" },
   paid: { label: "Betald ✓", cls: "bg-emerald-500/20 text-emerald-300" },
 };
 
@@ -137,6 +140,21 @@ export default function AdminDashboard({ stats, today, salon }) {
     const { ok } = await post("/api/admin/appointments/payment", { id: a.id, action });
     setApptBusy(null);
     setApptNotice(ok ? `✓ Betalning registrerad för ${a.customer_name}` : "Fel – försök igen.");
+    loadAppts();
+  }
+
+  async function remindPayment(a) {
+    if (!confirm(`Skicka betalningspåminnelse (SMS) till ${a.customer_name}?`)) return;
+    setApptBusy(a.id);
+    const { ok, data } = await post("/api/admin/appointments/remind", { id: a.id });
+    setApptBusy(null);
+    setApptNotice(
+      ok
+        ? `✓ Påminnelse skickad till ${a.customer_name}`
+        : data.error === "sms_failed"
+          ? "SMS kunde inte skickas."
+          : "Går inte – betalningen är redan godkänd eller bokningen ändrad."
+    );
     loadAppts();
   }
 
@@ -479,14 +497,50 @@ export default function AdminDashboard({ stats, today, salon }) {
                       </button>
                     </div>
                   )}
-                  {["swish_pending", "swish_awaiting"].includes(a.payment_status) && a.status !== "cancelled" && (
-                    <button
-                      onClick={() => payment(a, "swish_ok")}
-                      disabled={busyRow}
-                      className="mt-2 w-full rounded-xl border border-sky-400/50 px-3 py-2 text-sm text-sky-300"
-                    >
-                      ✓ Swish mottagen ({a.service_price} kr, märkt {a.booking_code})
-                    </button>
+                  {a.status === "confirmed" && a.payment_status === "awaiting_admin_swish" && (
+                    <div className="mt-2 flex flex-col gap-2">
+                      <p className="text-xs text-sky-200/80">
+                        Kontrollera i Swish-appen: {a.service_price} kr, märkt {a.booking_code}.
+                        {UNPAID_CANCEL_MINUTES > 0 && ` Avbokas automatiskt ${UNPAID_CANCEL_MINUTES} min före om den inte godkänns.`}
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => payment(a, "swish_ok")}
+                          disabled={busyRow}
+                          className="flex-1 rounded-xl bg-sky-400 px-3 py-3 font-bold text-black"
+                        >
+                          ✓ Godkänn Swish
+                        </button>
+                        <button
+                          onClick={() => remindPayment(a)}
+                          disabled={busyRow}
+                          className="rounded-xl border border-amber-400/50 px-3 py-3 text-sm text-amber-200"
+                        >
+                          Påminn om betalning
+                        </button>
+                      </div>
+                      {a.payment_reminder_sent_at && (
+                        <p className="text-[11px] text-white/40">
+                          Påminnelse skickad{" "}
+                          {new Date(a.payment_reminder_sent_at).toLocaleString("sv-SE", {
+                            timeZone: "Europe/Stockholm",
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {a.status === "confirmed" && a.payment_status === "pending_payment" && (
+                    <p className="mt-2 text-xs text-amber-200/80">
+                      Kunden swishar nu – tiden hålls till kl{" "}
+                      {a.hold_until
+                        ? new Date(a.hold_until).toLocaleTimeString("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" })
+                        : "?"}
+                      . Trycker kunden inte &quot;Jag har betalat&quot; släpps tiden automatiskt.
+                    </p>
                   )}
                   {done && <p className="mt-3 text-sm text-emerald-300">✓ Klar</p>}
                   {ns && (
@@ -661,7 +715,7 @@ export default function AdminDashboard({ stats, today, salon }) {
                 <>
                   <textarea
                     className="input mt-2 min-h-24 text-sm"
-                    maxLength={400}
+                    maxLength={MAX_TEXT}
                     value={smsText}
                     onChange={(e) => {
                       setSmsText(e.target.value);
@@ -669,7 +723,10 @@ export default function AdminDashboard({ stats, today, salon }) {
                     }}
                   />
                   <div className="mt-2 flex items-center justify-between gap-3">
-                    <span className="text-xs text-white/40">&quot;{STOP}&quot; läggs till automatiskt.</span>
+                    <span className={`text-xs ${gsmLength(smsText) > MAX_TEXT || !isGsm(smsText) ? "text-red-300" : "text-white/40"}`}>
+                      {gsmLength(smsText)}/{MAX_TEXT} · &quot;{STOP}&quot; läggs till
+                      {!isGsm(smsText) && " · emojis/specialtecken tas bort"}
+                    </span>
                     <button
                       onClick={sendOne}
                       disabled={smsState === "sending" || !smsText.trim()}
@@ -694,8 +751,8 @@ export default function AdminDashboard({ stats, today, salon }) {
         </p>
         <textarea
           className="input mt-3 min-h-32"
-          maxLength={600}
-          placeholder="t.ex. Helgerbjudande! 15% på skäggtrim lör–sön."
+          maxLength={MAX_TEXT}
+          placeholder="t.ex. Helgerbjudande! 15% på skäggtrim lör-sön."
           value={campaign}
           onChange={(e) => setCampaign(e.target.value)}
         />
@@ -707,7 +764,9 @@ export default function AdminDashboard({ stats, today, salon }) {
           {STOP}
         </div>
         <div className="mt-3 flex items-center justify-between">
-          <span className="text-xs text-white/40">{campaign.length}/600</span>
+          <span className={`text-xs ${gsmLength(campaign) > MAX_TEXT || !isGsm(campaign) ? "text-red-300" : "text-white/40"}`}>
+            {gsmLength(campaign)}/{MAX_TEXT} tecken · 1 SMS{!isGsm(campaign) && " · emojis/specialtecken tas bort"}
+          </span>
           <button
             onClick={sendCampaign}
             disabled={sending || !campaign.trim() || stats.subscribed === 0}

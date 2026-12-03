@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
-import { sendSms, notifyAdmin, manageUrl, salonName, swishNumber } from "@/lib/sms";
+import { sendSms, notifyAdmin, manageUrl, swishNumber } from "@/lib/sms";
+import { smsConfirmation, smsAdminNewBooking } from "@/lib/smsText";
 import { normalizeSwedishMobile } from "@/lib/phone";
 import { bookingProblem } from "@/lib/schedule";
-import { t, pickLang } from "@/lib/i18n";
+import { pickLang } from "@/lib/i18n";
 import {
   findService, isValidIsoDate, stockholmNow, addDays, dmy, minutesUntil,
-  DAYS_AHEAD, REMINDER_WINDOW_MINUTES,
+  DAYS_AHEAD, REMINDER_WINDOW_MINUTES, SWISH_HOLD_MINUTES, SWISH_MIN_NOTICE_MINUTES,
 } from "@/lib/booking";
 
 const DB_ERRORS = {
@@ -37,6 +38,10 @@ export async function POST(request) {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
   if (date > addDays(now.date, DAYS_AHEAD)) return NextResponse.json({ error: "taken" }, { status: 409 });
+  // Swish needs time for the 10-min hold + the barber's approval
+  if (payment === "swish" && minutesUntil(date, time, now) < SWISH_MIN_NOTICE_MINUTES) {
+    return NextResponse.json({ error: "swish_too_soon" }, { status: 409 });
+  }
 
   try {
     const problem = await bookingProblem(date, time);
@@ -61,6 +66,7 @@ export async function POST(request) {
     p_marketing: body.marketing === true,
     p_reminder_sent: startsSoon,
     p_payment_method: payment,
+    p_hold_minutes: SWISH_HOLD_MINUTES,
   });
 
   if (error) {
@@ -71,26 +77,28 @@ export async function POST(request) {
     return NextResponse.json({ error: "server" }, { status: 500 });
   }
 
-  // 1) Confirmation SMS to the customer (with "cancel/change" link + Swish details)
-  const tx = t(lang);
-  const firstName = name.split(" ")[0];
-  let text = tx.smsBooked3(firstName, salonName(), service.name, service.price, dmy(date), time, manageUrl(data.manage_token));
-  if (payment === "swish") text += ` ${tx.smsSwish(service.price, swishNumber(), data.booking_code)}`;
-  const sms = await sendSms(phone, text);
-
-  // 2) SMS to the salon owner
-  const local = "0" + phone.slice(3); // +46701234567 -> 0701234567
-  await notifyAdmin(
-    `Ny bokning: ${dmy(date)} kl ${time} – ${service.name} (${service.price} kr) – ${name}, ${local}. ` +
-      `Betalning: ${payment === "swish" ? "Swish" : "på salongen"}. Kod ${data.booking_code}`
-  );
+  // Swish: NO SMS yet. The time is held 10 min; the confirmation SMS (customer) and the
+  // "Ny bokning" SMS (you) are sent when the customer presses "Jag har betalat".
+  // Pay at the salon: send both SMS now.
+  let smsSent = false;
+  if (payment === "salon") {
+    const sms = await sendSms(
+      phone,
+      smsConfirmation(lang, { name, date, time, service: service.name, url: manageUrl(data.short_code) })
+    );
+    smsSent = sms.ok;
+    await notifyAdmin(
+      smsAdminNewBooking({ name, phone, date, time, service: service.name, paymentStatus: "pay_at_salon" })
+    );
+  }
 
   return NextResponse.json({
     ok: true,
     points: data.points,
     isNew: data.is_new,
-    smsSent: sms.ok,
-    token: data.manage_token,
+    smsSent,
+    token: data.short_code,
+    holdUntil: data.hold_until,
     code: data.booking_code,
     payment,
     swish: payment === "swish" ? { number: swishNumber(), amount: service.price, ref: data.booking_code } : null,

@@ -2,22 +2,24 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
 import { sendSms } from "@/lib/sms";
+import { toGsm, gsmLength, SMS_MAX } from "@/lib/gsm";
+import { MANUAL_FOOTER } from "@/lib/smsText";
 
 export const maxDuration = 300; // seconds; gives time for many SMS on Vercel
 
-const STOP = "Avregistrera: STOP";
-const MAX_LEN = 600;
+// Campaign = ONE SMS: your text + "Avreg: STOP" must fit in 155 GSM-7 characters.
+const MAX_LEN = SMS_MAX - gsmLength(MANUAL_FOOTER);
 
 export async function POST(request) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
   const { message } = await request.json().catch(() => ({}));
-  const text = String(message || "").trim();
+  const text = toGsm(String(message || "").trim()).trim(); // emojis etc. are removed
   if (!text) return NextResponse.json({ error: "empty" }, { status: 400 });
-  if (text.length > MAX_LEN) return NextResponse.json({ error: "too_long" }, { status: 400 });
+  if (gsmLength(text) > MAX_LEN) return NextResponse.json({ error: "too_long" }, { status: 400 });
 
-  const finalText = `${text}\n${STOP}`;
+  const finalText = `${text}${MANUAL_FOOTER}`;
 
   // Only customers who gave consent and have NOT unsubscribed (GDPR).
   const recipients = [];

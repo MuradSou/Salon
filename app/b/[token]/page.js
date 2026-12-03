@@ -2,25 +2,22 @@ import { notFound } from "next/navigation";
 import Logo from "@/components/Logo";
 import LanguageSwitch from "@/components/LanguageSwitch";
 import ManageBooking from "@/components/ManageBooking";
-import { db } from "@/lib/supabase";
+import { findBookingByLink, swishHousekeeping } from "@/lib/schedule";
 import { getLang } from "@/lib/lang";
 import { swishNumber, salonName } from "@/lib/sms";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Min bokning", robots: { index: false, follow: false } };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// The customer's own booking page (link in the confirmation SMS).
+// The customer's own booking page: /b/k3m9xq (short code from the SMS) – old long links still work.
 export default async function BookingPage({ params }) {
   const { token } = await params;
-  if (!UUID.test(token)) notFound();
+  await swishHousekeeping(); // frees an expired Swish hold before we show it
 
-  const { data: a } = await db()
-    .from("appointments")
-    .select("customer_name, service_name, service_price, appointment_date, appointment_time, status, payment_method, payment_status, booking_code, no_show_fee")
-    .eq("manage_token", token)
-    .maybeSingle();
+  const { data: a } = await findBookingByLink(
+    token,
+    "short_code, customer_name, service_name, service_price, appointment_date, appointment_time, status, payment_method, payment_status, booking_code, hold_until, no_show_fee"
+  );
   if (!a) notFound();
 
   const lang = await getLang();
@@ -38,7 +35,7 @@ export default async function BookingPage({ params }) {
       </div>
       <ManageBooking
         lang={lang}
-        token={token}
+        token={a.short_code}
         booking={{ ...a, appointment_time: String(a.appointment_time).slice(0, 5) }}
         swishNumber={swishNumber()}
         salonPhone={phone}

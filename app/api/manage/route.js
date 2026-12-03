@@ -1,57 +1,68 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
-import { sendSms, notifyAdmin, manageUrl, salonName } from "@/lib/sms";
-import { bookingProblem } from "@/lib/schedule";
-import { t } from "@/lib/i18n";
-import { isValidIsoDate, stockholmNow, addDays, dmy, minutesUntil, DAYS_AHEAD, REMINDER_WINDOW_MINUTES } from "@/lib/booking";
+import { sendSms, notifyAdmin, manageUrl } from "@/lib/sms";
+import { bookingProblem, findBookingByLink } from "@/lib/schedule";
+import { smsConfirmation, smsMoved, smsCancelled, smsAdminNewBooking, smsAdminCancelled } from "@/lib/smsText";
+import { isValidIsoDate, stockholmNow, addDays, minutesUntil, DAYS_AHEAD, REMINDER_WINDOW_MINUTES } from "@/lib/booking";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hhmm = (x) => String(x).slice(0, 5);
 
-// Customer's own booking (link /b/<token> from the SMS).
+// Customer's own booking (link /b/<code> from the SMS).
 // POST { token, action: "paid" | "cancel" | "reschedule", date?, time? }
+// token = the short code (k3m9xq) or the old long id – both work.
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
-  const token = String(body.token || "");
-  if (!UUID.test(token)) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const { data: a, error } = await db()
-    .from("appointments")
-    .select("id, customer_name, customer_phone, service_name, service_price, appointment_date, appointment_time, status, payment_method, payment_status, booking_code, customers(lang)")
-    .eq("manage_token", token)
-    .maybeSingle();
+  const { data: a, error } = await findBookingByLink(
+    body.token,
+    "id, manage_token, short_code, customer_name, customer_phone, service_name, service_price, appointment_date, appointment_time, status, payment_method, payment_status, booking_code, customers(lang)"
+  );
   if (error) return NextResponse.json({ error: "server" }, { status: 500 });
   if (!a) return NextResponse.json({ error: "not_found" }, { status: 404 });
 
-  const tx = t(a.customers?.lang);
-  const first = a.customer_name.split(" ")[0];
-  const local = "0" + a.customer_phone.slice(3);
+  const lang = a.customers?.lang;
+  const token = a.manage_token; // the database functions use the long id
 
-  // "Jag har betalat" -> barber has to check the Swish app
+  // "Jag har betalat" (within 10 min) -> waits for the barber's "Godkänn Swish".
+  // Now the booking is real: confirmation SMS to the customer + "Ny bokning" SMS to you.
   if (body.action === "paid") {
-    if (a.payment_status !== "swish_awaiting") return NextResponse.json({ ok: true, payment_status: a.payment_status });
-    const { error: e } = await db()
-      .from("appointments")
-      .update({ payment_status: "swish_pending" })
-      .eq("id", a.id)
-      .eq("payment_status", "swish_awaiting");
-    if (e) return NextResponse.json({ error: "server" }, { status: 500 });
-    await notifyAdmin(
-      `Swish att kontrollera: ${a.service_price} kr från ${a.customer_name} (${local}), märkt ${a.booking_code}. ` +
-        `Tid ${dmy(a.appointment_date)} kl ${hhmm(a.appointment_time)}.`
-    );
-    return NextResponse.json({ ok: true, payment_status: "swish_pending" });
+    if (a.payment_status !== "pending_payment") {
+      if (a.payment_status === "expired") return NextResponse.json({ error: "expired" }, { status: 409 });
+      return NextResponse.json({ ok: true, payment_status: a.payment_status });
+    }
+    const { error: e } = await db().rpc("swish_customer_paid", { p_appointment_id: a.id });
+    if (e) {
+      if (String(e.message).includes("expired")) return NextResponse.json({ error: "expired" }, { status: 409 });
+      if (String(e.message).includes("not_pending")) return NextResponse.json({ error: "not_active" }, { status: 409 });
+      console.error("swish_customer_paid failed", e);
+      return NextResponse.json({ error: "server" }, { status: 500 });
+    }
+    const info = { name: a.customer_name, date: a.appointment_date, time: hhmm(a.appointment_time), service: a.service_name };
+    await sendSms(a.customer_phone, smsConfirmation(lang, { ...info, url: manageUrl(a.short_code) }));
+    await notifyAdmin(smsAdminNewBooking({ ...info, phone: a.customer_phone, paymentStatus: "awaiting_admin_swish" }));
+    return NextResponse.json({ ok: true, payment_status: "awaiting_admin_swish" });
   }
 
   if (body.action === "cancel") {
     const { error: e } = await db().rpc("cancel_by_token", { p_token: token });
     if (e) return rpcError(e);
-    await sendSms(a.customer_phone, tx.smsSelfCancelled(first, salonName(), dmy(a.appointment_date), hhmm(a.appointment_time)));
-    const paid = ["swish_pending", "paid"].includes(a.payment_status);
-    await notifyAdmin(
-      `Avbokad av kunden: ${dmy(a.appointment_date)} kl ${hhmm(a.appointment_time)} – ${a.customer_name}, ${local}.` +
-        (paid ? ` Har betalat ${a.service_price} kr med Swish – återbetala.` : "")
-    );
+    const wasHeld = a.payment_status === "pending_payment"; // never confirmed -> no SMS at all
+    if (!wasHeld) {
+      await sendSms(
+        a.customer_phone,
+        smsCancelled(lang, { name: a.customer_name, date: a.appointment_date, time: hhmm(a.appointment_time) })
+      );
+      const paid = ["awaiting_admin_swish", "paid"].includes(a.payment_status);
+      await notifyAdmin(
+        smsAdminCancelled({
+          name: a.customer_name,
+          phone: a.customer_phone,
+          date: a.appointment_date,
+          time: hhmm(a.appointment_time),
+          refund: paid ? a.service_price : 0,
+        })
+      );
+    }
     return NextResponse.json({ ok: true, status: "cancelled" });
   }
 
@@ -72,11 +83,8 @@ export async function POST(request) {
       p_reminder_sent: minutesUntil(date, time, now) <= REMINDER_WINDOW_MINUTES,
     });
     if (e) return rpcError(e);
-    await sendSms(a.customer_phone, tx.smsMoved(first, salonName(), dmy(date), time, manageUrl(token)));
-    await notifyAdmin(
-      `Ändrad tid: ${a.customer_name} (${local}) flyttade från ${dmy(a.appointment_date)} kl ${hhmm(a.appointment_time)} ` +
-        `till ${dmy(date)} kl ${time} – ${a.service_name}.`
-    );
+    // Only the customer gets an SMS (you get SMS only for new bookings and cancellations).
+    await sendSms(a.customer_phone, smsMoved(lang, { name: a.customer_name, date, time, url: manageUrl(a.short_code) }));
     return NextResponse.json({ ok: true, date, time });
   }
 

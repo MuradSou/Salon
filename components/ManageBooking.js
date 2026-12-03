@@ -50,7 +50,7 @@ export default function ManageBooking({ lang, token, booking, swishNumber, salon
     if (!confirm(tx.confirmCancel)) return;
     if (await call({ action: "cancel" })) {
       setB((x) => ({ ...x, status: "cancelled" }));
-      setMsg(tx.cancelledDone + (["swish_pending", "paid"].includes(b.payment_status) ? " " + tx.refundNote : ""));
+      setMsg(tx.cancelledDone + (["awaiting_admin_swish", "paid"].includes(b.payment_status) ? " " + tx.refundNote : ""));
     }
   }
 
@@ -121,6 +121,8 @@ export default function ManageBooking({ lang, token, booking, swishNumber, salon
           lang={lang}
           token={token}
           initialStatus={b.payment_status}
+          holdUntil={b.hold_until}
+          onStatus={(s) => setB((x) => ({ ...x, payment_status: s }))}
           swish={{ number: swishNumber, amount: b.service_price, ref: b.booking_code }}
         />
       )}

@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
 import { sendSms, cardUrl } from "@/lib/sms";
 import { normalizePhone } from "@/lib/phone";
-import { t, pickLang } from "@/lib/i18n";
+import { pickLang } from "@/lib/i18n";
+import { smsWelcome } from "@/lib/smsText";
 import { sendCardLink } from "@/lib/cardLink";
 
 export async function POST(request) {
@@ -51,9 +52,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "server" }, { status: 500 });
   }
 
-  const salon = process.env.NEXT_PUBLIC_SALON_NAME || "Salong";
-  const tx = t(lang);
-  const message = `${tx.smsWelcome(data.first_name, salon, cardUrl(data.id))}\n${tx.stopFooter}`;
+  const message = smsWelcome(lang, { name: data.first_name, url: cardUrl(data.id) });
   const sms = await sendSms(phone, message);
 
   return NextResponse.json({ id: data.id, smsSent: sms.ok });

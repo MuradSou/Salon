@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/adminGuard";
 
-// POST { id, action: "swish_ok" }  -> barber saw the Swish payment in the app (status "paid")
+// POST { id, action: "swish_ok" }  -> "Godkänn Swish": barber saw the payment in the Swish app (status "paid")
 // POST { id, action: "fee_paid" }  -> no-show fee received
 export async function POST(request) {
   const denied = await requireAdmin();
@@ -17,7 +17,8 @@ export async function POST(request) {
       .from("appointments")
       .update({ payment_status: "paid", paid_at: new Date().toISOString() })
       .eq("id", id)
-      .in("payment_status", ["swish_awaiting", "swish_pending"]);
+      .eq("status", "confirmed")
+      .in("payment_status", ["pending_payment", "awaiting_admin_swish"]);
   } else if (action === "fee_paid") {
     q = db().from("appointments").update({ no_show_fee_paid: true }).eq("id", id).eq("status", "no_show");
   } else {
